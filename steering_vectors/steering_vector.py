@@ -93,19 +93,25 @@ class SteeringVector:
             )
         matcher = layer_config[self.layer_type]
         matching_layers = collect_matching_layers(model, matcher)
-        for layer_num, target_activation in self.layer_activations.items():
-            layer_name = matching_layers[layer_num]
+        try:
+            for layer_num, target_activation in self.layer_activations.items():
+                layer_name = matching_layers[layer_num]
 
-            target_activation = multiplier * self.layer_activations[layer_num]
+                target_activation = multiplier * self.layer_activations[layer_num]
 
-            module = get_module(model, layer_name)
-            handle = module.register_forward_hook(
-                # create the hook via function call since python only creates new scopes on functions
-                _create_additive_hook(
-                    target_activation.reshape(1, 1, -1), token_indices, operator
+                module = get_module(model, layer_name)
+                handle = module.register_forward_hook(
+                    # create the hook via function call since python only creates new scopes on functions
+                    _create_additive_hook(
+                        target_activation.reshape(1, 1, -1), token_indices, operator
+                    )
                 )
-            )
-            hooks.append(handle)
+                hooks.append(handle)
+        except Exception:
+            # don't leave a partially patched model behind
+            for hook in hooks:
+                hook.remove()
+            raise
         return SteeringPatchHandle(hooks)
 
     @contextmanager
@@ -138,15 +144,15 @@ class SteeringVector:
             >>> with steering_vector.apply(model):
             >>>     model.forward(...)
         """
+        handle = self.patch_activations(
+            model=model,
+            layer_config=layer_config,
+            operator=operator,
+            multiplier=multiplier,
+            min_token_index=min_token_index,
+            token_indices=token_indices,
+        )
         try:
-            handle = self.patch_activations(
-                model=model,
-                layer_config=layer_config,
-                operator=operator,
-                multiplier=multiplier,
-                min_token_index=min_token_index,
-                token_indices=token_indices,
-            )
             yield
         finally:
             handle.remove()
