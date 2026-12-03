@@ -2,6 +2,7 @@ import pytest
 import torch
 from transformers import (
     GemmaForCausalLM,
+    GPT2Config,
     GPT2LMHeadModel,
     LlamaForCausalLM,
     MistralForCausalLM,
@@ -327,3 +328,41 @@ def test_SteeringVector_mask_batched_activations(
     assert torch.equal(
         expected_hidden_states, patched_hidden_states[2][range(4), last_token_idxs]
     )
+
+
+def _tiny_gpt2() -> GPT2LMHeadModel:
+    config = GPT2Config(n_layer=2, n_embd=16, n_head=2, vocab_size=50)
+    return GPT2LMHeadModel(config).eval()
+
+
+def _num_forward_hooks(model: GPT2LMHeadModel) -> int:
+    return sum(len(block._forward_hooks) for block in model.transformer.h)
+
+
+def test_SteeringVector_patch_activations_removes_hooks_on_invalid_layer() -> None:
+    model = _tiny_gpt2()
+    # layer 0 exists, layer 5 does not (the model only has 2 blocks)
+    steering_vector = SteeringVector({0: torch.ones(16), 5: torch.ones(16)})
+
+    with pytest.raises(IndexError):
+        steering_vector.patch_activations(model)
+
+    assert _num_forward_hooks(model) == 0
+
+
+def test_SteeringVector_apply_raises_original_error_and_leaves_model_unpatched() -> (
+    None
+):
+    model = _tiny_gpt2()
+    input_ids = torch.tensor([[1, 2, 3]])
+    with torch.no_grad():
+        original_logits = model(input_ids).logits
+    steering_vector = SteeringVector({0: torch.ones(16), 5: torch.ones(16)})
+
+    with pytest.raises(IndexError):
+        with steering_vector.apply(model):
+            pass
+
+    assert _num_forward_hooks(model) == 0
+    with torch.no_grad():
+        assert torch.equal(model(input_ids).logits, original_logits)
